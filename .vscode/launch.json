@@ -1,0 +1,18 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "java",
+            "name": "Запуск Telegram-бота",
+            "request": "launch",
+            "mainClass": "com.bimbam.Main",
+            "projectName": "bimbam",
+            "preLaunchTask": "build-bot",
+            "classPaths": [
+                "${workspaceFolder}/out",
+                "${workspaceFolder}/lib/sqlite-jdbc.jar",
+                "${workspaceFolder}/lib/slf4j-api.jar"
+            ]
+        }
+    ]
+}
