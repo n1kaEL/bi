@@ -43,7 +43,7 @@ public final class NicknameHandler implements CommandHandler {
                     "Используйте буквы, цифры, пробел, точку, дефис или подчёркивание.");
                 return;
                 }
-                NicknameChangeResult result = users.setDisplayName(update.chatId(), nickname);
+                NicknameChangeResult result = users.setDisplayName(update.userId(), nickname);
                 switch (result) {
                 case UPDATED -> client.sendMessage(update.chatId(),
                     "Ник изменён: " + TelegramText.bold(nickname), true);

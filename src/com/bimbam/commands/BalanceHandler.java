@@ -19,7 +19,7 @@ public final class BalanceHandler implements CommandHandler {
     @Override
     public void handle(TelegramUpdate update, TelegramClient client, UserRepository users) {
         try {
-            UserProfile profile = users.getProfile(update.chatId());
+            UserProfile profile = users.getProfile(update.userId());
             client.sendMessage(update.chatId(), profile == null
                     ? "Сначала напишите: старт"
                     : "Баланс: " + profile.balance());

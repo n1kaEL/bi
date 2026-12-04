@@ -12,6 +12,8 @@ public final class TelegramUpdateParser {
             "\"text\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"", Pattern.DOTALL);
     private static final Pattern CHAT_ID_PATTERN = Pattern.compile(
             "\"chat\"\\s*:\\s*\\{[^{}]*\"id\"\\s*:\\s*(-?\\d+)", Pattern.DOTALL);
+        private static final Pattern USER_ID_PATTERN = Pattern.compile(
+            "\"from\"\\s*:\\s*\\{[^{}]*\"id\"\\s*:\\s*(\\d+)", Pattern.DOTALL);
     private static final Pattern USERNAME_PATTERN = Pattern.compile(
             "\"username\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"", Pattern.DOTALL);
     private static final Pattern FIRST_NAME_PATTERN = Pattern.compile(
@@ -42,10 +44,15 @@ public final class TelegramUpdateParser {
             String text = unescapeJson(textMatcher.group(1));
 
             Matcher chatMatcher = CHAT_ID_PATTERN.matcher(updateSegment);
+            Matcher userIdMatcher = USER_ID_PATTERN.matcher(updateSegment);
             Matcher usernameMatcher = USERNAME_PATTERN.matcher(updateSegment);
             Matcher firstNameMatcher = FIRST_NAME_PATTERN.matcher(updateSegment);
 
             long chatId = chatMatcher.find() ? Long.parseLong(chatMatcher.group(1)) : 0;
+            long userId = userIdMatcher.find() ? Long.parseLong(userIdMatcher.group(1)) : 0;
+            if (chatId == 0 || userId == 0) {
+                continue;
+            }
             String username = usernameMatcher.find()
                     ? unescapeJson(usernameMatcher.group(1))
                     : "";
@@ -53,7 +60,7 @@ public final class TelegramUpdateParser {
                     ? unescapeJson(firstNameMatcher.group(1))
                     : "";
 
-            updates.add(new TelegramUpdate(updateId, chatId, username, firstName, text));
+            updates.add(new TelegramUpdate(updateId, chatId, userId, username, firstName, text));
         }
 
         return updates;

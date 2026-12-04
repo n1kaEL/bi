@@ -16,6 +16,7 @@ import com.bimbam.telegram.TelegramUpdate;
 import com.bimbam.telegram.TelegramUpdateParser;
 
 import java.io.IOException;
+import java.sql.SQLException;
 
 public final class BotApplication {
     private final TelegramClient client;
@@ -61,6 +62,7 @@ public final class BotApplication {
         System.out.println("Бот запущен. Для остановки нажмите Ctrl+C.");
 
         while (!Thread.currentThread().isInterrupted()) {
+            collectDailyTaxesIfDue();
             try {
                 String responseBody = client.getUpdates(offset);
                 for (TelegramUpdate update : parser.parse(responseBody)) {
@@ -68,8 +70,7 @@ public final class BotApplication {
                         offset = update.updateId() + 1;
                     }
                     try {
-                        users.registerOrUpdate(update.chatId(), update.username(),
-                                update.displayName());
+                        users.updateExistingUser(update.userId(), update.username());
                     } catch (Exception ignored) {
                     }
                     registry.dispatch(update, client, users);
@@ -80,6 +81,17 @@ public final class BotApplication {
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
             }
+        }
+    }
+
+    private void collectDailyTaxesIfDue() {
+        try {
+            long collected = users.collectDailyTaxes();
+            if (collected > 0) {
+                System.out.println("Ежедневный налог поступил в казну: " + collected);
+            }
+        } catch (SQLException exception) {
+            System.err.println("Не удалось собрать ежедневный налог: " + exception.getMessage());
         }
     }
 }

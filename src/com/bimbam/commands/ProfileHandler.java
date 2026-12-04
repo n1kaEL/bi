@@ -20,7 +20,7 @@ public final class ProfileHandler implements CommandHandler {
     @Override
     public void handle(TelegramUpdate update, TelegramClient client, UserRepository users) {
         try {
-            UserProfile profile = users.getProfile(update.chatId());
+            UserProfile profile = users.getProfile(update.userId());
             if (profile == null) {
                 client.sendMessage(update.chatId(), "Профиль не найден. Напишите: старт");
                 return;
@@ -33,7 +33,7 @@ public final class ProfileHandler implements CommandHandler {
                     + "Telegram: " + TelegramText.code(username) + "\n"
                     + "ID: " + TelegramText.code(String.valueOf(profile.telegramId())) + "\n"
                     + "Баланс: " + TelegramText.bold(String.valueOf(profile.balance())) + "\n"
-                    + "Регистрация: " + TelegramText.code(profile.registeredAt()), true);
+                    + "Регистрация: " + TelegramText.code(TelegramText.formatDateTime(profile.registeredAt())), true);
         } catch (Exception exception) {
             client.sendMessage(update.chatId(), "Не удалось открыть профиль.");
         }

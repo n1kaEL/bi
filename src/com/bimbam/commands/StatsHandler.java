@@ -20,10 +20,11 @@ public final class StatsHandler implements CommandHandler {
     @Override
     public void handle(TelegramUpdate update, TelegramClient client, UserRepository users) {
         try {
-            UserProfile profile = users.getProfile(update.chatId());
+            UserProfile profile = users.getProfile(update.userId());
             client.sendMessage(update.chatId(), "*Статистика сервиса*\n"
                     + "Пользователей: " + TelegramText.code(String.valueOf(users.getUserCount())) + "\n"
                     + "Общий баланс: " + TelegramText.code(String.valueOf(users.getTotalBalance())) + "\n"
+                    + "Казна бота: " + TelegramText.code(String.valueOf(users.getBotBalance())) + "\n"
                     + "Ваш баланс: " + TelegramText.bold(profile == null
                     ? "0" : String.valueOf(profile.balance())), true);
         } catch (Exception exception) {

@@ -22,7 +22,7 @@ public final class BonusHandler implements CommandHandler {
     @Override
     public void handle(TelegramUpdate update, TelegramClient client, UserRepository users) {
         try {
-            BonusResult result = users.claimBonus(update.chatId());
+            BonusResult result = users.claimBonus(update.userId());
             if (result.claimed()) {
                 client.sendMessage(update.chatId(), "*Бонус получен* 🎁\n"
                         + "Начислено: " + TelegramText.bold("+100") + "\n"

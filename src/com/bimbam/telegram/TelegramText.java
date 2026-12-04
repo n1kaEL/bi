@@ -1,7 +1,24 @@
 package com.bimbam.telegram;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+
 public final class TelegramText {
+    private static final DateTimeFormatter DISPLAY_DATE_TIME = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
+
     private TelegramText() {
+    }
+
+    public static String formatDateTime(String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        try {
+            return LocalDateTime.parse(value.replace(' ', 'T')).format(DISPLAY_DATE_TIME);
+        } catch (DateTimeParseException exception) {
+            return value;
+        }
     }
 
     public static String escape(String value) {

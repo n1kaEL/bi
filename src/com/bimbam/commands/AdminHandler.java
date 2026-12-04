@@ -27,7 +27,7 @@ public final class AdminHandler implements CommandHandler {
 
     @Override
     public void handle(TelegramUpdate update, TelegramClient client, UserRepository users) {
-        if (adminId == null || update.chatId() != adminId) {
+        if (adminId == null || update.userId() != adminId) {
             client.sendMessage(update.chatId(), "*Доступ запрещён*", false);
             return;
         }
@@ -68,7 +68,8 @@ public final class AdminHandler implements CommandHandler {
             throws Exception {
         client.sendMessage(update.chatId(), "*Статистика бота*\n"
                 + "Пользователей: " + TelegramText.code(String.valueOf(users.getUserCount())) + "\n"
-                + "Общий баланс: " + TelegramText.code(String.valueOf(users.getTotalBalance())), true);
+            + "Общий баланс: " + TelegramText.code(String.valueOf(users.getTotalBalance())) + "\n"
+            + "Казна бота: " + TelegramText.code(String.valueOf(users.getBotBalance())), true);
     }
 
     private void showProfile(TelegramUpdate update, TelegramClient client, UserRepository users,
@@ -88,7 +89,7 @@ public final class AdminHandler implements CommandHandler {
                 + "Ник: " + TelegramText.bold(profile.displayName()) + "\n"
                 + "Username: " + TelegramText.code(profile.username()) + "\n"
                 + "Баланс: " + TelegramText.bold(String.valueOf(profile.balance())) + "\n"
-                + "Регистрация: " + TelegramText.code(profile.registeredAt()), true);
+                + "Регистрация: " + TelegramText.code(TelegramText.formatDateTime(profile.registeredAt())), true);
     }
 
     private void changeBalance(TelegramUpdate update, TelegramClient client, UserRepository users,
@@ -112,7 +113,7 @@ public final class AdminHandler implements CommandHandler {
                 return;
             }
         } else {
-            if (amount < 0) {
+            if (amount <= 0) {
                 client.sendMessage(update.chatId(), "Сумма должна быть больше нуля.", false);
                 return;
             }

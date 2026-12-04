@@ -21,10 +21,10 @@ public final class StartTextHandler implements CommandHandler {
             String displayName = update.displayName();
             if (displayName == null || displayName.isBlank()) {
                 displayName = update.username().isBlank()
-                        ? "Пользователь" + update.chatId()
+                        ? "Пользователь" + update.userId()
                         : "@" + update.username();
             }
-            users.registerOrUpdate(update.chatId(), update.username(), displayName);
+            users.registerOrUpdate(update.userId(), update.username(), displayName);
             client.sendMessage(update.chatId(), "Регистрация завершена.\n"
                     + "Профиль — посмотреть профиль\n"
                     + "Бонус — получить бонус раз в 6 часов");

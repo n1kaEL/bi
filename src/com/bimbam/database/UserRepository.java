@@ -11,6 +11,7 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -21,6 +22,7 @@ import java.util.Set;
 public final class UserRepository implements AutoCloseable {
     private static final Duration BONUS_INTERVAL = Duration.ofHours(6);
     private static final long BONUS_AMOUNT = 100;
+    private static final long DAILY_TAX_PERCENT = 8;
     private final Connection connection;
 
     public UserRepository() throws Exception {
@@ -57,6 +59,20 @@ public final class UserRepository implements AutoCloseable {
                         reason TEXT NOT NULL,
                         created_at TEXT NOT NULL,
                         FOREIGN KEY (telegram_id) REFERENCES users(telegram_id)
+                    )
+                    """);
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS bot_account (
+                        id INTEGER PRIMARY KEY CHECK (id = 1),
+                        balance INTEGER NOT NULL DEFAULT 0
+                    )
+                    """);
+            statement.executeUpdate("INSERT OR IGNORE INTO bot_account (id, balance) VALUES (1, 0)");
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS tax_collections (
+                        tax_date TEXT PRIMARY KEY,
+                        total_amount INTEGER NOT NULL,
+                        collected_at TEXT NOT NULL
                     )
                     """);
         }
@@ -176,6 +192,135 @@ public final class UserRepository implements AutoCloseable {
             statement.setString(5, now);
             statement.setString(6, now);
             statement.executeUpdate();
+        }
+    }
+
+    public synchronized void updateExistingUser(long telegramId, String username) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "UPDATE users SET username = ?, last_seen_at = ? WHERE telegram_id = ?")) {
+            statement.setString(1, username);
+            statement.setString(2, Timestamp.from(Instant.now()).toString());
+            statement.setLong(3, telegramId);
+            statement.executeUpdate();
+        }
+    }
+
+    public synchronized long collectDailyTaxes() throws SQLException {
+        LocalDate today = LocalDate.now();
+        String collectedAt = Timestamp.from(Instant.now()).toString();
+        connection.setAutoCommit(false);
+        try {
+            LocalDate firstDate;
+            try (Statement statement = connection.createStatement();
+                 ResultSet result = statement.executeQuery(
+                         "SELECT MAX(tax_date) AS last_tax_date FROM tax_collections")) {
+                String lastTaxDate = result.next() ? result.getString("last_tax_date") : null;
+                firstDate = lastTaxDate == null ? today : LocalDate.parse(lastTaxDate).plusDays(1);
+            }
+
+            long totalCollected = 0;
+            for (LocalDate taxDate = firstDate; !taxDate.isAfter(today); taxDate = taxDate.plusDays(1)) {
+                totalCollected = Math.addExact(totalCollected,
+                        collectTaxesForDate(taxDate, collectedAt));
+            }
+
+            connection.commit();
+            return totalCollected;
+        } catch (SQLException | RuntimeException exception) {
+            connection.rollback();
+            throw exception;
+        } finally {
+            connection.setAutoCommit(true);
+        }
+    }
+
+    private long collectTaxesForDate(LocalDate taxDate, String collectedAt) throws SQLException {
+        String taxDateText = taxDate.toString();
+        try (PreparedStatement statement = connection.prepareStatement("""
+                INSERT OR IGNORE INTO tax_collections (tax_date, total_amount, collected_at)
+                VALUES (?, 0, ?)
+                """)) {
+            statement.setString(1, taxDateText);
+            statement.setString(2, collectedAt);
+            if (statement.executeUpdate() == 0) {
+                return 0;
+            }
+        }
+
+        List<TaxEntry> entries = new ArrayList<>();
+        long totalTax = 0;
+        try (Statement statement = connection.createStatement();
+             ResultSet result = statement.executeQuery(
+                     "SELECT telegram_id, balance FROM users WHERE balance > 0")) {
+            while (result.next()) {
+                long tax = calculateDailyTax(result.getLong("balance"));
+                if (tax > 0) {
+                    totalTax = Math.addExact(totalTax, tax);
+                    entries.add(new TaxEntry(result.getLong("telegram_id"), tax));
+                }
+            }
+        }
+
+        try (PreparedStatement update = connection.prepareStatement(
+                     "UPDATE users SET balance = balance - ? WHERE telegram_id = ? AND balance >= ?");
+             PreparedStatement transaction = connection.prepareStatement("""
+                     INSERT INTO transactions (telegram_id, amount, reason, created_at)
+                     VALUES (?, ?, 'daily tax', ?)
+                     """)) {
+            for (TaxEntry entry : entries) {
+                update.setLong(1, entry.amount());
+                update.setLong(2, entry.telegramId());
+                update.setLong(3, entry.amount());
+                if (update.executeUpdate() != 1) {
+                    throw new SQLException("Не удалось списать ежедневный налог пользователя.");
+                }
+                transaction.setLong(1, entry.telegramId());
+                transaction.setLong(2, -entry.amount());
+                transaction.setString(3, collectedAt);
+                transaction.executeUpdate();
+            }
+        }
+
+        long currentBotBalance;
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT balance FROM bot_account WHERE id = 1");
+             ResultSet result = statement.executeQuery()) {
+            if (!result.next()) {
+                throw new SQLException("Не найдена казна бота.");
+            }
+            currentBotBalance = result.getLong("balance");
+        }
+        long newBotBalance = Math.addExact(currentBotBalance, totalTax);
+        try (PreparedStatement update = connection.prepareStatement(
+                "UPDATE bot_account SET balance = ? WHERE id = 1");
+             PreparedStatement collection = connection.prepareStatement(
+                     "UPDATE tax_collections SET total_amount = ? WHERE tax_date = ?")) {
+            update.setLong(1, newBotBalance);
+            update.executeUpdate();
+            collection.setLong(1, totalTax);
+            collection.setString(2, taxDateText);
+            collection.executeUpdate();
+        }
+
+        return totalTax;
+    }
+
+    private static long calculateDailyTax(long balance) {
+        return (balance / 100) * DAILY_TAX_PERCENT
+                + (balance % 100) * DAILY_TAX_PERCENT / 100;
+    }
+
+    private record TaxEntry(long telegramId, long amount) {
+    }
+
+    public synchronized long getBotBalance() throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT balance FROM bot_account WHERE id = 1");
+             ResultSet result = statement.executeQuery()) {
+            if (!result.next()) {
+                throw new SQLException("Не найдена казна бота.");
+            }
+            return result.getLong("balance");
         }
     }
 
