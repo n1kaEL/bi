@@ -25,9 +25,13 @@ public final class StartTextHandler implements CommandHandler {
                         : "@" + update.username();
             }
             users.registerOrUpdate(update.userId(), update.username(), displayName);
+                String privateChatHint = update.chatId() == update.userId()
+                    ? ""
+                    : "\nДля личных налоговых квитанций сначала напишите боту в личные сообщения.";
             client.sendMessage(update.chatId(), "Регистрация завершена.\n"
                     + "Профиль — посмотреть профиль\n"
-                    + "Бонус — получить бонус раз в 6 часов");
+                    + "Бонус — получить бонус раз в 6 часов"
+                    + privateChatHint);
         } catch (Exception exception) {
             client.sendMessage(update.chatId(), "Не удалось сохранить профиль.");
         }

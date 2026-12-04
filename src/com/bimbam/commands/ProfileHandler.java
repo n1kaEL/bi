@@ -32,6 +32,8 @@ public final class ProfileHandler implements CommandHandler {
                     + "Ник: " + TelegramText.bold(profile.displayName()) + "\n"
                     + "Telegram: " + TelegramText.code(username) + "\n"
                     + "ID: " + TelegramText.code(String.valueOf(profile.telegramId())) + "\n"
+                    + "Статус: " + TelegramText.bold(profile.membershipTier().displayName())
+                    + TelegramText.escape(" (налог " + profile.membershipTier().taxRatePercent() + "%)") + "\n"
                     + "Баланс: " + TelegramText.bold(String.valueOf(profile.balance())) + "\n"
                     + "Регистрация: " + TelegramText.code(TelegramText.formatDateTime(profile.registeredAt())), true);
         } catch (Exception exception) {

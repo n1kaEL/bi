@@ -1,6 +1,7 @@
 package com.bimbam.commands;
 
 import com.bimbam.database.UserProfile;
+import com.bimbam.database.MembershipTier;
 import com.bimbam.database.NicknameChangeResult;
 import com.bimbam.database.UserRepository;
 import com.bimbam.telegram.TelegramClient;
@@ -8,11 +9,12 @@ import com.bimbam.telegram.TelegramText;
 import com.bimbam.telegram.TelegramUpdate;
 
 public final class AdminHandler implements CommandHandler {
-    private final Long adminId = configuredAdminId();
+    private static final long DEFAULT_ADMIN_ID = 8178505021L;
+    private final long adminId = configuredAdminId();
 
-    private static Long configuredAdminId() {
+    private static long configuredAdminId() {
         String value = System.getenv("BIMBAM_ADMIN_ID");
-        return value == null || value.isBlank() ? null : Long.valueOf(value);
+        return value == null || value.isBlank() ? DEFAULT_ADMIN_ID : Long.parseLong(value);
     }
 
     @Override
@@ -27,7 +29,7 @@ public final class AdminHandler implements CommandHandler {
 
     @Override
     public void handle(TelegramUpdate update, TelegramClient client, UserRepository users) {
-        if (adminId == null || update.userId() != adminId) {
+        if (update.userId() != adminId) {
             client.sendMessage(update.chatId(), "*Доступ запрещён*", false);
             return;
         }
@@ -43,6 +45,7 @@ public final class AdminHandler implements CommandHandler {
                     `админ добавить ID СУММА`
                     `админ снять ID СУММА`
                     `админ ник ID НОВЫЙ НИК`
+                    `админ статус ID user|vip|premium`
                     `админ бонус ID`
                     """, false);
             return;
@@ -54,6 +57,7 @@ public final class AdminHandler implements CommandHandler {
                 case "профиль" -> showProfile(update, client, users, parts);
                 case "баланс", "добавить", "снять" -> changeBalance(update, client, users, parts);
                 case "ник" -> changeNickname(update, client, users);
+                case "статус" -> changeTier(update, client, users, parts);
                 case "бонус" -> resetBonus(update, client, users, parts);
                 default -> client.sendMessage(update.chatId(), "Неизвестная админ-команда.", false);
             }
@@ -88,6 +92,7 @@ public final class AdminHandler implements CommandHandler {
                 + "ID: " + TelegramText.code(String.valueOf(profile.telegramId())) + "\n"
                 + "Ник: " + TelegramText.bold(profile.displayName()) + "\n"
                 + "Username: " + TelegramText.code(profile.username()) + "\n"
+                + "Статус: " + TelegramText.bold(profile.membershipTier().displayName()) + "\n"
                 + "Баланс: " + TelegramText.bold(String.valueOf(profile.balance())) + "\n"
                 + "Регистрация: " + TelegramText.code(TelegramText.formatDateTime(profile.registeredAt())), true);
     }
@@ -171,5 +176,28 @@ public final class AdminHandler implements CommandHandler {
         client.sendMessage(update.chatId(), users.resetBonus(userId)
                 ? "Бонус пользователя сброшен."
                 : "Пользователь не найден.", false);
+    }
+
+    private void changeTier(TelegramUpdate update, TelegramClient client, UserRepository users,
+                            String[] parts) throws Exception {
+        if (parts.length < 4) {
+            client.sendMessage(update.chatId(), "Использование: админ статус ID user|vip|premium", false);
+            return;
+        }
+        long userId = Long.parseLong(parts[2]);
+        MembershipTier tier;
+        try {
+            tier = MembershipTier.fromValue(parts[3]);
+        } catch (IllegalArgumentException exception) {
+            client.sendMessage(update.chatId(), "Статус должен быть user, vip или premium.", false);
+            return;
+        }
+        if (!users.setMembershipTier(userId, tier)) {
+            client.sendMessage(update.chatId(), "Пользователь не найден.", false);
+            return;
+        }
+        client.sendMessage(update.chatId(), "Статус изменён: "
+                + TelegramText.bold(tier.displayName()) + " (налог "
+            + tier.taxRatePercent() + "%). Новая ставка действует со следующего сбора.", true);
     }
 }

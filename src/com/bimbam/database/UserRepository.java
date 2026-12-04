@@ -22,7 +22,6 @@ import java.util.Set;
 public final class UserRepository implements AutoCloseable {
     private static final Duration BONUS_INTERVAL = Duration.ofHours(6);
     private static final long BONUS_AMOUNT = 100;
-    private static final long DAILY_TAX_PERCENT = 8;
     private final Connection connection;
 
     public UserRepository() throws Exception {
@@ -41,6 +40,7 @@ public final class UserRepository implements AutoCloseable {
                         username TEXT,
                         display_name TEXT,
                         nickname_key TEXT,
+                        membership_tier TEXT NOT NULL DEFAULT 'USER',
                         registered_at TEXT NOT NULL,
                         balance INTEGER NOT NULL DEFAULT 0,
                         last_bonus_at TEXT,
@@ -48,6 +48,7 @@ public final class UserRepository implements AutoCloseable {
                     )
                     """);
                     ensureNicknameColumn(statement);
+                    ensureMembershipTierColumn(statement);
                     migrateNicknames();
                     statement.executeUpdate("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_nickname_key "
                         + "ON users(nickname_key)");
@@ -90,6 +91,22 @@ public final class UserRepository implements AutoCloseable {
         }
         if (!found) {
             statement.executeUpdate("ALTER TABLE users ADD COLUMN nickname_key TEXT");
+        }
+    }
+
+    private void ensureMembershipTierColumn(Statement statement) throws SQLException {
+        boolean found = false;
+        try (ResultSet columns = statement.executeQuery("PRAGMA table_info(users)")) {
+            while (columns.next()) {
+                if ("membership_tier".equals(columns.getString("name"))) {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!found) {
+            statement.executeUpdate(
+                    "ALTER TABLE users ADD COLUMN membership_tier TEXT NOT NULL DEFAULT 'USER'");
         }
     }
 
@@ -205,7 +222,7 @@ public final class UserRepository implements AutoCloseable {
         }
     }
 
-    public synchronized long collectDailyTaxes() throws SQLException {
+    public synchronized List<TaxReceipt> collectDailyTaxes() throws SQLException {
         LocalDate today = LocalDate.now();
         String collectedAt = Timestamp.from(Instant.now()).toString();
         connection.setAutoCommit(false);
@@ -218,14 +235,13 @@ public final class UserRepository implements AutoCloseable {
                 firstDate = lastTaxDate == null ? today : LocalDate.parse(lastTaxDate).plusDays(1);
             }
 
-            long totalCollected = 0;
+            List<TaxReceipt> receipts = new ArrayList<>();
             for (LocalDate taxDate = firstDate; !taxDate.isAfter(today); taxDate = taxDate.plusDays(1)) {
-                totalCollected = Math.addExact(totalCollected,
-                        collectTaxesForDate(taxDate, collectedAt));
+                receipts.addAll(collectTaxesForDate(taxDate, collectedAt));
             }
 
             connection.commit();
-            return totalCollected;
+            return List.copyOf(receipts);
         } catch (SQLException | RuntimeException exception) {
             connection.rollback();
             throw exception;
@@ -234,7 +250,7 @@ public final class UserRepository implements AutoCloseable {
         }
     }
 
-    private long collectTaxesForDate(LocalDate taxDate, String collectedAt) throws SQLException {
+    private List<TaxReceipt> collectTaxesForDate(LocalDate taxDate, String collectedAt) throws SQLException {
         String taxDateText = taxDate.toString();
         try (PreparedStatement statement = connection.prepareStatement("""
                 INSERT OR IGNORE INTO tax_collections (tax_date, total_amount, collected_at)
@@ -243,7 +259,7 @@ public final class UserRepository implements AutoCloseable {
             statement.setString(1, taxDateText);
             statement.setString(2, collectedAt);
             if (statement.executeUpdate() == 0) {
-                return 0;
+                return List.of();
             }
         }
 
@@ -251,16 +267,19 @@ public final class UserRepository implements AutoCloseable {
         long totalTax = 0;
         try (Statement statement = connection.createStatement();
              ResultSet result = statement.executeQuery(
-                     "SELECT telegram_id, balance FROM users WHERE balance > 0")) {
+                     "SELECT telegram_id, balance, membership_tier FROM users WHERE balance > 0")) {
             while (result.next()) {
-                long tax = calculateDailyTax(result.getLong("balance"));
+                long balance = result.getLong("balance");
+                MembershipTier tier = MembershipTier.fromValue(result.getString("membership_tier"));
+                long tax = TaxPolicy.calculateDailyTax(balance, tier);
                 if (tax > 0) {
                     totalTax = Math.addExact(totalTax, tax);
-                    entries.add(new TaxEntry(result.getLong("telegram_id"), tax));
+                    entries.add(new TaxEntry(result.getLong("telegram_id"), balance, tier, tax));
                 }
             }
         }
 
+        List<TaxReceipt> receipts = new ArrayList<>();
         try (PreparedStatement update = connection.prepareStatement(
                      "UPDATE users SET balance = balance - ? WHERE telegram_id = ? AND balance >= ?");
              PreparedStatement transaction = connection.prepareStatement("""
@@ -278,6 +297,9 @@ public final class UserRepository implements AutoCloseable {
                 transaction.setLong(2, -entry.amount());
                 transaction.setString(3, collectedAt);
                 transaction.executeUpdate();
+                receipts.add(new TaxReceipt(entry.telegramId(), taxDate, entry.tier(),
+                    entry.tier().taxRatePercent(), entry.balanceBefore(), entry.amount(),
+                    entry.balanceBefore() - entry.amount()));
             }
         }
 
@@ -302,15 +324,10 @@ public final class UserRepository implements AutoCloseable {
             collection.executeUpdate();
         }
 
-        return totalTax;
+        return receipts;
     }
 
-    private static long calculateDailyTax(long balance) {
-        return (balance / 100) * DAILY_TAX_PERCENT
-                + (balance % 100) * DAILY_TAX_PERCENT / 100;
-    }
-
-    private record TaxEntry(long telegramId, long amount) {
+    private record TaxEntry(long telegramId, long balanceBefore, MembershipTier tier, long amount) {
     }
 
     public synchronized long getBotBalance() throws SQLException {
@@ -321,6 +338,28 @@ public final class UserRepository implements AutoCloseable {
                 throw new SQLException("Не найдена казна бота.");
             }
             return result.getLong("balance");
+        }
+    }
+
+    public synchronized long getTotalTaxPaid(long telegramId) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("""
+                SELECT COALESCE(-SUM(amount), 0) AS total
+                FROM transactions
+                WHERE telegram_id = ? AND reason = 'daily tax'
+                """)) {
+            statement.setLong(1, telegramId);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? result.getLong("total") : 0;
+            }
+        }
+    }
+
+    public synchronized boolean setMembershipTier(long telegramId, MembershipTier tier) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "UPDATE users SET membership_tier = ? WHERE telegram_id = ?")) {
+            statement.setString(1, tier.name());
+            statement.setLong(2, telegramId);
+            return statement.executeUpdate() > 0;
         }
     }
 
@@ -378,7 +417,7 @@ public final class UserRepository implements AutoCloseable {
 
     public synchronized UserProfile getProfile(long telegramId) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("""
-                SELECT telegram_id, username, display_name, registered_at, balance,
+                  SELECT telegram_id, username, display_name, membership_tier, registered_at, balance,
                        last_bonus_at, last_seen_at
                 FROM users WHERE telegram_id = ?
                 """)) {
@@ -391,6 +430,7 @@ public final class UserRepository implements AutoCloseable {
                         result.getLong("telegram_id"),
                         result.getString("username"),
                         result.getString("display_name"),
+                        MembershipTier.fromValue(result.getString("membership_tier")),
                         result.getString("registered_at"),
                         result.getLong("balance"),
                         result.getString("last_bonus_at"),
@@ -426,7 +466,7 @@ public final class UserRepository implements AutoCloseable {
     public synchronized List<UserProfile> getTopUsers(int limit) throws SQLException {
         List<UserProfile> users = new ArrayList<>();
         try (PreparedStatement statement = connection.prepareStatement("""
-                SELECT telegram_id, username, display_name, registered_at, balance,
+                  SELECT telegram_id, username, display_name, membership_tier, registered_at, balance,
                        last_bonus_at, last_seen_at
                 FROM users ORDER BY balance DESC, registered_at ASC LIMIT ?
                 """)) {
@@ -437,6 +477,7 @@ public final class UserRepository implements AutoCloseable {
                             result.getLong("telegram_id"),
                             result.getString("username"),
                             result.getString("display_name"),
+                            MembershipTier.fromValue(result.getString("membership_tier")),
                             result.getString("registered_at"),
                             result.getLong("balance"),
                             result.getString("last_bonus_at"),
